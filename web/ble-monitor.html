@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 數據接收器 (加強版)</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; padding: 20px; background: #f4f4f9; }
+        #terminal { background: #1e1e1e; color: #00ff00; padding: 15px; height: 350px; 
+                    overflow-y: scroll; text-align: left; font-family: monospace; 
+                    border-radius: 5px; margin-top: 20px; white-space: pre-wrap; word-break: break-all; }
+        button { padding: 12px 24px; font-size: 16px; cursor: pointer; background: #007bff; 
+                 color: white; border: none; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+        button:hover { background: #0056b3; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        .status { margin-bottom: 10px; font-weight: bold; color: #333; }
+    </style>
+</head>
+<body>
+
+    <h2>micro:bit 藍牙數據接收器</h2>
+    <div class="status" id="status">狀態: 等待連線</div>
+    <button id="connectBtn">連接 micro:bit</button>
+    <button id="clearBtn" style="background: #6c757d; margin-left: 10px;">清除畫面</button>
+
+    <div id="terminal"></div>
+
+    <script>
+        const UART_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+        const UART_TX_CHARACTERISTIC_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+
+        const terminal = document.getElementById('terminal');
+        const status = document.getElementById('status');
+        const connectBtn = document.getElementById('connectBtn');
+        const clearBtn = document.getElementById('clearBtn');
+
+        function log(msg, isData = false) {
+            const div = document.createElement('div');
+            div.textContent = isData ? msg : `> ${msg}`;
+            if (!isData) div.style.color = "#aaa"; 
+            terminal.appendChild(div);
+            terminal.scrollTop = terminal.scrollHeight;
+        }
+
+        clearBtn.onclick = () => { terminal.innerHTML = ''; };
+
+        connectBtn.addEventListener('click', async () => {
+            try {
+                // 檢查瀏覽器是否支援
+                if (!navigator.bluetooth) {
+                    log("錯誤: 瀏覽器不支援 Web Bluetooth 或您正在使用 file:// 開啟。請使用 localhost 伺服器開啟。");
+                    return;
+                }
+
+                log("正在請求藍牙裝置...");
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'BBC micro:bit' }],
+                    optionalServices: [UART_SERVICE_UUID]
+                });
+
+                status.textContent = `狀態: 正在連線至 ${device.name}...`;
+                log(`已選擇裝置: ${device.name}`);
+
+                device.addEventListener('gattserverdisconnected', () => {
+                    status.textContent = "狀態: 連線已中斷";
+                    log("連線已中斷，請重新連接");
+                    connectBtn.disabled = false;
+                });
+
+                const server = await device.gatt.connect();
+                log("GATT 連線成功，正在獲取 UART 服務...");
+
+                const service = await server.getPrimaryService(UART_SERVICE_UUID);
+                log("成功獲取服務，正在獲取 TX 特徵值...");
+
+                const characteristic = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+
+                await characteristic.startNotifications();
+                log("通知已啟動，開始接收數據！");
+                status.textContent = `狀態: 已連線 (${device.name})`;
+                connectBtn.disabled = true;
+
+                const decoder = new TextDecoder('utf-8');
+                characteristic.addEventListener('characteristicvaluechanged', (event) => {
+                    const value = event.target.value;
+                    const str = decoder.decode(value);
+                    log(str.trim(), true);
+                });
+
+            } catch (error) {
+                log(`錯誤: ${error}`);
+                console.error(error);
+                status.textContent = "狀態: 連線失敗";
+            }
+        });
+    </script>
+</body>
+</html>

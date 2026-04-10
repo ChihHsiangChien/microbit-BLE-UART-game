@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 體感賽車 2.0</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; margin: 0; background: #1a1a1a; color: white; overflow: hidden; }
+        #gameCanvas { background: #333; display: block; margin: 10px auto; border: 6px solid #444; border-radius: 10px; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+        .dashboard { padding: 15px; background: #2c3e50; display: flex; justify-content: center; gap: 20px; align-items: center; }
+        button { padding: 10px 25px; font-size: 16px; cursor: pointer; background: #27ae60; color: white; border: none; border-radius: 5px; font-weight: bold; }
+        button:disabled { background: #7f8c8d; }
+        .stat-box { background: #34495e; padding: 5px 15px; border-radius: 5px; min-width: 100px; }
+        .label { font-size: 12px; color: #bdc3c7; display: block; }
+        .value { font-size: 20px; font-family: monospace; color: #f1c40f; }
+    </style>
+</head>
+<body>
+
+    <div class="dashboard">
+        <button id="connectBtn">連接控制器</button>
+        <div class="stat-box">
+            <span class="label">SPEED</span>
+            <span id="speedVal" class="value">0</span>
+        </div>
+        <div class="stat-box">
+            <span class="label">PITCH/ROLL</span>
+            <span id="angleVal" class="value">0 / 0</span>
+        </div>
+        <div id="status">等待連線...</div>
+    </div>
+    
+    <canvas id="gameCanvas" width="500" height="600"></canvas>
+
+    <script>
+        const UART_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+        const UART_TX_CHARACTERISTIC_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const connectBtn = document.getElementById('connectBtn');
+        const speedDisplay = document.getElementById('speedVal');
+        const angleDisplay = document.getElementById('angleVal');
+
+        // 遊戲物理變數
+        let carX = canvas.width / 2;
+        let speed = 0;
+        let roadOffset = 0;
+        let currentPitch = 0; // 用於加速
+        let currentRoll = 0;  // 用於轉向
+
+        function draw() {
+            // 1. 物理計算：根據 Pitch 調整速度
+            // 假設前傾 (Pitch < -10) 為加速，後仰 (Pitch > 10) 為減速/煞車
+            if (currentPitch < -10) {
+                speed += 0.2; // 加速
+            } else if (currentPitch > 10) {
+                speed -= 0.3; // 減速/煞車
+            } else {
+                speed *= 0.98; // 自然摩擦力
+            }
+            
+            // 限制最高速與最低速
+            speed = Math.max(-2, Math.min(speed, 15)); 
+            
+            // 2. 物理計算：根據 Roll 調整轉向
+            // 速度越高，轉向效果越明顯
+            let turnEffect = (currentRoll / 45) * (speed * 0.5);
+            carX += turnEffect;
+            
+            // 邊界限制
+            carX = Math.max(50, Math.min(carX, canvas.width - 50));
+
+            // 更新儀表板
+            speedDisplay.textContent = Math.round(speed * 10);
+            angleDisplay.textContent = `${Math.round(currentPitch)} / ${Math.round(currentRoll)}`;
+
+            // 3. 繪製背景與道路
+            ctx.fillStyle = "#2ecc71"; // 草地
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.fillStyle = "#34495e"; // 柏油路
+            ctx.fillRect(40, 0, canvas.width - 80, canvas.height);
+
+            // 繪製動態白線 (速度影響滾動快慢)
+            ctx.strokeStyle = "#fff";
+            ctx.setLineDash([30, 30]);
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.lineDashOffset = -roadOffset;
+            ctx.stroke();
+            
+            roadOffset = (roadOffset + speed) % 60;
+
+            // 4. 繪製賽車 (簡單 2D 俯視圖)
+            drawCar(carX, canvas.height - 100);
+            
+            requestAnimationFrame(draw);
+        }
+
+        function drawCar(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+            
+            // 車身
+            ctx.fillStyle = "#e74c3c";
+            ctx.fillRect(-20, 0, 40, 70);
+            
+            // 車頂/擋風玻璃
+            ctx.fillStyle = "#2c3e50";
+            ctx.fillRect(-15, 15, 30, 25);
+            
+            // 尾翼
+            ctx.fillStyle = "#c0392b";
+            ctx.fillRect(-25, 60, 50, 10);
+            
+            ctx.restore();
+        }
+
+        // 藍牙連線
+        connectBtn.addEventListener('click', async () => {
+            try {
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'BBC micro:bit' }],
+                    optionalServices: [UART_SERVICE_UUID]
+                });
+
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService(UART_SERVICE_UUID);
+                const characteristic = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+
+                await characteristic.startNotifications();
+                connectBtn.disabled = true;
+                connectBtn.textContent = "已連線";
+
+                const decoder = new TextDecoder('utf-8');
+                characteristic.addEventListener('characteristicvaluechanged', (event) => {
+                    const str = decoder.decode(event.target.value);
+                    
+                    // 解析 Pitch 和 Roll
+                    const pitchMatch = str.match(/P:(-?\d+)/);
+                    const rollMatch = str.match(/R:(-?\d+)/);
+                    
+                    if (pitchMatch) currentPitch = parseInt(pitchMatch[1]);
+                    if (rollMatch) currentRoll = parseInt(rollMatch[1]);
+                });
+
+                draw(); 
+
+            } catch (error) {
+                console.error(error);
+                alert("連線失敗: " + error);
+            }
+        });
+    </script>
+</body>
+</html>

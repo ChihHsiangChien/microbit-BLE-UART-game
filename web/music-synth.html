@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 體感音聲實驗室</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root {
+            --bg: #0f0f0f;
+            --accent: #00d2ff;
+        }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: white; margin: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; }
+        
+        canvas { position: absolute; top: 0; left: 0; z-index: -1; width: 100vw; height: 100vh; }
+
+        .ui-overlay { padding: 20px; background: rgba(0,0,0,0.7); backdrop-filter: blur(10px); width: 100%; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 5px 15px rgba(0,0,0,0.5); }
+        
+        .controls { display: flex; gap: 10px; align-items: center; }
+        .mode-selector { display: flex; gap: 5px; background: #222; padding: 5px; border-radius: 30px; }
+        .mode-btn { border: none; background: transparent; color: #888; padding: 8px 15px; border-radius: 20px; cursor: pointer; transition: 0.3s; font-weight: bold; font-size: 13px; }
+        .mode-btn.active { background: var(--accent); color: black; box-shadow: 0 0 15px var(--accent); }
+        
+        button#connect { background: #2ecc71; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        
+        .status-box { font-family: monospace; font-size: 12px; color: #aaa; text-align: right; }
+        .hint { position: absolute; bottom: 20px; color: #666; font-size: 12px; }
+
+        .visual-info { position: absolute; top: 100px; left: 20px; border-left: 3px solid var(--accent); padding-left: 15px; pointer-events: none; }
+        .visual-info h2 { margin: 0; font-size: 24px; text-transform: uppercase; letter-spacing: 2px; }
+        .visual-info p { margin: 5px 0; font-size: 14px; opacity: 0.7; }
+    </style>
+</head>
+<body>
+
+    <canvas id="visualCanvas"></canvas>
+
+    <div class="ui-overlay">
+        <div class="controls">
+            <button id="connect">連線 MICRO:BIT (USB)</button>
+            <div class="mode-selector">
+                <button class="mode-btn active" data-mode="synth">SPACE SYNTH</button>
+                <button class="mode-btn" data-mode="ambient">AMBIENT PAD</button>
+                <button class="mode-btn" data-mode="electric">ELECTRIC LEAD</button>
+                <button class="mode-btn" data-mode="drum">DRUM MACHINE</button>
+            </div>
+        </div>
+        <div class="status-box">
+            STATUS: <span id="status">WAITING</span><br>
+            INPUT: <span id="dataInfo">X:0, Y:0, Z:0</span>
+        </div>
+    </div>
+
+    <div class="visual-info">
+        <h2 id="modeTitle">Space Synth</h2>
+        <p id="modeDesc">X: Pitch | Y: Filter | Z: Burst</p>
+    </div>
+
+    <div class="hint">請使用「序列埠通訊 (Serial)」模式程式碼，並以 USB 線連接</div>
+
+    <script>
+        const canvas = document.getElementById('visualCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('status');
+        const dataInfoText = document.getElementById('dataInfo');
+        const modeTitle = document.getElementById('modeTitle');
+        const modeDesc = document.getElementById('modeDesc');
+
+        let currentMode = 'synth';
+        let sensorX = 0, sensorY = 0, sensorZ = 0;
+        let isConnected = false;
+
+        // --- Web Audio API 設定 ---
+        let audioCtx;
+        let mainGain, filter;
+        let oscillator;
+
+        function initAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            mainGain = audioCtx.createGain();
+            filter = audioCtx.createBiquadFilter();
+            
+            filter.type = 'lowpass';
+            filter.frequency.value = 1000;
+            
+            mainGain.connect(filter);
+            filter.connect(audioCtx.destination);
+            mainGain.gain.value = 0;
+        }
+
+        function updateAudio() {
+            if (!audioCtx || !isConnected) return;
+
+            // X 映射到 頻率 (200Hz - 1500Hz)
+            // 限制 sensorX 範圍在 -1024 到 1024 以內
+            const safeX = Math.max(-1024, Math.min(1024, sensorX));
+            const freq = 200 + ((safeX + 1024) / 2048) * 1300;
+
+            // Y 映射到 濾波器 (500Hz - 5000Hz)
+            const safeY = Math.max(-1024, Math.min(1024, sensorY));
+            const cutoff = 500 + ((safeY + 1024) / 2048) * 4500;
+
+            if (currentMode === 'synth' || currentMode === 'ambient' || currentMode === 'electric') {
+                if (!oscillator) {
+                    oscillator = audioCtx.createOscillator();
+                    oscillator.connect(mainGain);
+                    oscillator.start();
+                }
+                
+                oscillator.type = currentMode === 'synth' ? 'sawtooth' : (currentMode === 'ambient' ? 'sine' : 'square');
+                
+                // 確保數值為有限數字且大於 0
+                if (Number.isFinite(freq) && freq > 0) {
+                    oscillator.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.05);
+                }
+                if (Number.isFinite(cutoff) && cutoff > 0) {
+                    filter.frequency.setTargetAtTime(cutoff, audioCtx.currentTime, 0.05);
+                }
+                
+                // 根據加速度強度控制音量 (防止過大)
+                let vol = (Math.abs(sensorX) + Math.abs(sensorY)) / 2000;
+                vol = Math.max(0, Math.min(0.5, vol));
+                if (Number.isFinite(vol)) {
+                    mainGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.1);
+                }
+            }
+
+            if (Math.abs(sensorZ) > 1500) {
+                triggerImpact();
+            }
+        }
+
+        function triggerImpact() {
+            if (currentMode === 'drum') {
+                playKick();
+                playSnare();
+            }
+            impactEffect = 1.0;
+        }
+
+        function playKick() {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+            gain.gain.setValueAtTime(1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+            osc.connect(gain).connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+        }
+
+        function playSnare() {
+            const bufferSize = audioCtx.sampleRate * 0.1;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = buffer;
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            noise.connect(gain).connect(audioCtx.destination);
+            noise.start();
+        }
+
+        // --- 視覺特效 ---
+        let impactEffect = 0;
+        let particles = [];
+
+        function render() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            ctx.fillStyle = `rgba(15, 15, 15, ${currentMode === 'electric' ? 0.3 : 0.1})`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            if (currentMode === 'synth') {
+                const lines = 10;
+                ctx.strokeStyle = `hsla(${200 + sensorX/10}, 100%, 50%, ${0.5 + impactEffect})`;
+                ctx.lineWidth = 2 + impactEffect * 10;
+                for(let i=0; i<lines; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, centerY + (i-5)*50 + sensorY/5);
+                    ctx.lineTo(canvas.width, centerY + (i-5)*50 - sensorX/5);
+                    ctx.stroke();
+                }
+            } else if (currentMode === 'ambient') {
+                ctx.fillStyle = `hsla(${150 + sensorY/20}, 80%, 60%, 0.2)`;
+                ctx.beginPath();
+                ctx.arc(centerX + sensorX/4, centerY + sensorY/4, Math.abs(100 + sensorZ/10 + impactEffect*100), 0, Math.PI*2);
+                ctx.fill();
+            } else if (currentMode === 'electric') {
+                ctx.strokeStyle = `white`;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(0, centerY);
+                for(let x=0; x<canvas.width; x+=20) {
+                    ctx.lineTo(x, centerY + (Math.random()-0.5) * (Math.abs(sensorX)/2 + impactEffect*200));
+                }
+                ctx.stroke();
+            } else if (currentMode === 'drum') {
+                if (impactEffect > 0.8) {
+                    for(let i=0; i<20; i++) particles.push({x: centerX, y: centerY, vx: (Math.random()-0.5)*20, vy: (Math.random()-0.5)*20, alpha: 1});
+                }
+                particles.forEach((p, i) => {
+                    p.x += p.vx; p.y += p.vy; p.alpha *= 0.95;
+                    ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
+                    ctx.fillRect(p.x, p.y, 5, 5);
+                    if (p.alpha < 0.1) particles.splice(i, 1);
+                });
+            }
+
+            impactEffect *= 0.9;
+            requestAnimationFrame(render);
+        }
+
+        // --- 連線處理 ---
+        document.getElementById('connect').onclick = async () => {
+            initAudio();
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+                isConnected = true;
+                statusText.innerText = "CONNECTED";
+                statusText.style.color = "#2ecc71";
+                
+                const decoder = new TextDecoderStream();
+                port.readable.pipeTo(decoder.writable);
+                const reader = decoder.readable.getReader();
+
+                let buffer = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += value;
+                    let lines = buffer.split("\n");
+                    buffer = lines.pop();
+                    for (let line of lines) {
+                        const parts = line.split(",");
+                        if (parts.length >= 3) {
+                            const nx = parseInt(parts[0]);
+                            const ny = parseInt(parts[1]);
+                            const nz = parseInt(parts[2]);
+                            if (!isNaN(nx) && !isNaN(ny) && !isNaN(nz)) {
+                                sensorX = nx; sensorY = ny; sensorZ = nz;
+                                dataInfoText.innerText = `X:${sensorX}, Y:${sensorY}, Z:${sensorZ}`;
+                                updateAudio();
+                            }
+                        }
+                    }
+                }
+            } catch (e) { console.error(e); }
+        };
+
+        // --- 模式切換 ---
+        document.querySelectorAll('.mode-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+                e.target.classList.add('active');
+                currentMode = e.target.dataset.mode;
+                modeTitle.innerText = e.target.innerText;
+                
+                if (currentMode === 'drum') {
+                    if (oscillator) { 
+                        oscillator.stop(); 
+                        oscillator = null; 
+                    }
+                    modeDesc.innerText = "Z-Axis Shake: Kick & Snare Burst";
+                } else {
+                    modeDesc.innerText = "X: Pitch | Y: Filter | Z: Burst";
+                }
+            };
+        });
+
+        render();
+    </script>
+</body>
+</html>

@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>micro:bit 體感遊戲控制中心</title>
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #3498db;
+            --bg: #f8f9fa;
+            --text: #333;
+            --code-bg: #2d3436;
+        }
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 40px 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { margin-bottom: 10px; color: var(--primary); }
+        p { color: #666; margin-bottom: 30px; text-align: center; }
+        
+        .setup-section {
+            background: white;
+            width: 100%;
+            max-width: 1000px;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            margin-bottom: 40px;
+            border-left: 5px solid var(--accent);
+        }
+        .setup-grid {
+            display: grid;
+            grid-template-columns: 1fr 1.2fr;
+            gap: 30px;
+            margin-top: 20px;
+        }
+        @media (max-width: 900px) {
+            .setup-grid { grid-template-columns: 1fr; }
+        }
+        .setup-img {
+            width: 100%;
+            border-radius: 8px;
+            border: 1px solid #ddd;
+        }
+
+        .matrix-selector { margin-bottom: 20px; }
+        .matrix-row { display: flex; align-items: center; margin-bottom: 15px; gap: 10px; flex-wrap: wrap; }
+        .matrix-label { font-weight: bold; font-size: 14px; min-width: 100px; color: var(--primary); }
+        .matrix-options { display: flex; gap: 8px; }
+        .opt-btn {
+            padding: 8px 16px;
+            border: 2px solid #ddd;
+            background: white;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: 0.2s;
+            outline: none;
+        }
+        .opt-btn.active {
+            background: var(--accent);
+            color: white;
+            border-color: var(--accent);
+            box-shadow: 0 2px 5px rgba(52, 152, 219, 0.3);
+        }
+
+        .code-container {
+            position: relative;
+            background: var(--code-bg);
+            color: #dfe6e9;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: 'Consolas', monospace;
+            font-size: 13px;
+            overflow-x: auto;
+            min-height: 250px;
+        }
+        .copy-btn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #2ecc71;
+            color: white;
+            border: none;
+            padding: 5px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: bold;
+            z-index: 10;
+        }
+        .applies-to {
+            font-size: 12px;
+            color: #f1c40f;
+            margin-bottom: 8px;
+            background: rgba(0,0,0,0.2);
+            padding: 8px;
+            border-radius: 5px;
+            line-height: 1.5;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            width: 100%;
+            max-width: 1000px;
+        }
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            transition: transform 0.2s, box-shadow 0.2s;
+            text-decoration: none;
+            color: inherit;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid #eee;
+        }
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 15px rgba(0,0,0,0.1);
+            border-color: var(--accent);
+        }
+        .card h3 { margin: 0 0 10px 0; color: var(--accent); }
+        .card p { margin: 0 0 15px 0; font-size: 0.9em; color: #777; line-height: 1.4; flex-grow: 1; }
+        
+        .specs {
+            background: #f1f2f6;
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #57606f;
+        }
+        .specs-item { display: flex; justify-content: space-between; margin-bottom: 4px; }
+        .specs-label { font-weight: bold; color: #2f3542; }
+        .specs-value { font-family: 'Consolas', monospace; color: var(--accent); }
+
+        .tag {
+            font-size: 11px;
+            background: #eee;
+            padding: 2px 8px;
+            border-radius: 10px;
+            width: fit-content;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            font-weight: bold;
+            color: #555;
+        }
+        .footer { margin-top: 50px; font-size: 0.8em; color: #999; }
+    </style>
+</head>
+<body>
+
+    <h1>micro:bit 體感遊戲控制中心</h1>
+    <p>透過 Web Bluetooth 或 Web Serial 連接您的 micro:bit，體驗硬體互動的樂趣</p>
+
+    <div class="setup-section">
+        <h2 style="margin-top: 0; color: var(--primary);">🛠️ 韌體產生器 (二維設定)</h2>
+        <div class="setup-grid">
+            <div>
+                <h4 style="margin-bottom: 10px;">1. MakeCode 專案設定</h4>
+                <p style="text-align: left; font-size: 14px; margin-bottom: 15px;">
+                    在 <a href="https://makecode.microbit.org/" target="_blank">MakeCode</a> 齒輪 ⚙️ -> 專案設定。<br>
+                    勾選 <b>No Pairing Required</b>。
+                </p>
+                <img src="images/microbitBLEsetting.png" class="setup-img" alt="micro:bit BLE Setting">
+            </div>
+            <div>
+                <h4 style="margin-bottom: 10px;">2. 定義功能與傳輸方式</h4>
+                
+                <div class="matrix-selector">
+                    <div class="matrix-row">
+                        <span class="matrix-label">傳什麼資料？</span>
+                        <div class="matrix-options" id="sensor-opts">
+                            <button class="opt-btn active" data-val="tilt" onclick="setSensor('tilt')">傾斜 (P/R)</button>
+                            <button class="opt-btn" data-val="accel" onclick="setSensor('accel')">加速度 (XYZ)</button>
+                            <button class="opt-btn" data-val="light" onclick="setSensor('light')">光線感測</button>
+                        </div>
+                    </div>
+                    <div class="matrix-row">
+                        <span class="matrix-label">怎麼傳出？(可複選)</span>
+                        <div class="matrix-options" id="mode-opts">
+                            <button class="opt-btn active" data-val="ble" onclick="toggleMode('ble')">藍牙 (BLE)</button>
+                            <button class="opt-btn" data-val="serial" onclick="toggleMode('serial')">有線 (Serial)</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="applies-to" id="codeDesc">
+                    載入中...
+                </div>
+                <div class="code-container">
+                    <button class="copy-btn" onclick="copyGenCode()">COPY</button>
+                    <pre id="genCode">生成中...</pre>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <div class="grid">
+        <a href="web/racing-car.html" class="card">
+            <span class="tag">Game (BLE/Serial)</span>
+            <h3>體感公路賽：超越對手</h3>
+            <p>在公路上穿梭超越對手。傾斜 micro:bit 控制方向與速度感。</p>
+            <div class="specs">
+                <div class="specs-item"><span class="specs-label">感測介面</span><span class="specs-value">Pitch/Roll</span></div>
+                <div class="specs-item"><span class="specs-label">資料格式</span><span class="specs-value">P:n, R:n</span></div>
+            </div>
+        </a>
+        <a href="web/light-bird.html" class="card">
+            <span class="tag">Game (BLE/Serial)</span>
+            <h3>光感小鳥：高空閃避</h3>
+            <p>橫向捲軸避障。環境越亮鳥飛越高，用手遮住感測器則會降落！</p>
+            <div class="specs">
+                <div class="specs-item"><span class="specs-label">感測介面</span><span class="specs-value">Light Level</span></div>
+                <div class="specs-item"><span class="specs-label">資料格式</span><span class="specs-value">L:n</span></div>
+            </div>
+        </a>
+        <a href="web/music-synth.html" class="card">
+            <span class="tag">Tool (Serial)</span>
+            <h3>體感音聲實驗室</h3>
+            <p>結合合成器與音樂控制。四種音色模式，搭配即時反應視覺特效。</p>
+            <div class="specs">
+                <div class="specs-item"><span class="specs-label">感測介面</span><span class="specs-value">3-Axis Accel</span></div>
+                <div class="specs-item"><span class="specs-label">資料格式</span><span class="specs-value">x,y,z</span></div>
+            </div>
+        </a>
+        <a href="web/particle.html" class="card">
+            <span class="tag">Demo (BLE)</span>
+            <h3>3D 粒子星雲</h3>
+            <p>透過重力感應控制上萬顆粒子的流向。視覺效果震撼的 Three.js 範例。</p>
+            <div class="specs">
+                <div class="specs-item"><span class="specs-label">感測介面</span><span class="specs-value">3-Axis Accel</span></div>
+                <div class="specs-item"><span class="specs-label">資料格式</span><span class="specs-value">x,y,z</span></div>
+            </div>
+        </a>
+        <a href="web/ble-monitor.html" class="card" style="border-style: dashed;">
+            <span class="tag">Debug</span>
+            <h3>BLE 數據接收器</h3>
+            <p>顯示原始 UART 通訊字串。用於排除連線與資料解析錯誤。</p>
+            <div class="specs">
+                <div class="specs-item"><span class="specs-label">感測介面</span><span class="specs-value">泛用 UART</span></div>
+                <div class="specs-item"><span class="specs-label">資料格式</span><span class="specs-value">RAW String</span></div>
+            </div>
+        </a>
+    </div>
+
+    <div class="footer">
+        Powered by Web Bluetooth & Web Serial API | 2026 micro:bit Workshop
+    </div>
+
+    <script>
+        let currentSensor = 'tilt';
+        let currentModes = ['ble'];
+
+        function setSensor(s) {
+            currentSensor = s;
+            document.querySelectorAll('#sensor-opts .opt-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-val') === s);
+            });
+            generateCode();
+        }
+
+        function toggleMode(m) {
+            const index = currentModes.indexOf(m);
+            if (index > -1) {
+                if (currentModes.length > 1) currentModes.splice(index, 1);
+            } else {
+                currentModes.push(m);
+            }
+            
+            document.querySelectorAll('#mode-opts .opt-btn').forEach(btn => {
+                btn.classList.toggle('active', currentModes.includes(btn.getAttribute('data-val')));
+            });
+            generateCode();
+        }
+
+        function generateCode() {
+            let code = "";
+            let desc = "";
+            
+            if (currentModes.includes('ble')) {
+                code += `bluetooth.onBluetoothConnected(() => basic.showIcon(IconNames.Yes))\n`;
+                code += `bluetooth.onBluetoothDisconnected(() => basic.showIcon(IconNames.No))\n`;
+                code += `bluetooth.startUartService()\n`;
+            }
+
+            code += `basic.forever(() => {\n`;
+            
+            if (currentSensor === 'tilt') {
+                code += `    let p = input.rotation(Rotation.Pitch)\n`;
+                code += `    let r = input.rotation(Rotation.Roll)\n`;
+                code += `    let data = "P:" + p + ", R:" + r + "\\n"\n`;
+                desc = `<b>資料格式：</b>字串 <code>P:nn, R:nn\\n</code> (傾斜度數)`;
+            } else if (currentSensor === 'accel') {
+                code += `    let x = input.acceleration(Dimension.X)\n`;
+                code += `    let y = input.acceleration(Dimension.Y)\n`;
+                code += `    let z = input.acceleration(Dimension.Z)\n`;
+                code += `    let data = x + "," + y + "," + z + "\\n"\n`;
+                desc = `<b>資料格式：</b>字串 <code>x,y,z\\n</code> (加速度值)`;
+            } else if (currentSensor === 'light') {
+                code += `    let l = input.lightLevel()\n`;
+                code += `    let data = "L:" + l + "\\n"\n`;
+                desc = `<b>資料格式：</b>字串 <code>L:nn\\n</code> (光線亮度 0-255)`;
+            }
+
+            let pipeDescs = [];
+            if (currentModes.includes('ble')) {
+                code += `    bluetooth.uartWriteString(data)\n`;
+                pipeDescs.push("藍牙 (BLE UART)");
+            }
+            if (currentModes.includes('serial')) {
+                code += `    serial.writeString(data)\n`;
+                pipeDescs.push("序列埠 (USB Serial)");
+            }
+            
+            desc += `<br><b>傳輸管道：</b>` + pipeDescs.join(" + ");
+            let pauseTime = currentModes.includes('serial') ? 20 : 100;
+            code += `    basic.pause(${pauseTime})\n`;
+            code += `})`;
+
+            document.getElementById('genCode').innerText = code;
+            document.getElementById('codeDesc').innerHTML = desc;
+        }
+
+        function copyGenCode() {
+            const code = document.getElementById('genCode').innerText;
+            navigator.clipboard.writeText(code).then(() => {
+                const btn = document.querySelector('.copy-btn');
+                btn.innerText = 'COPIED!';
+                btn.style.background = '#27ae60';
+                setTimeout(() => {
+                    btn.innerText = 'COPY';
+                    btn.style.background = '#2ecc71';
+                }, 2000);
+            });
+        }
+
+        generateCode();
+    </script>
+
+</body>
+</html>

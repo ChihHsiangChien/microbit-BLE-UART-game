@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 光感小鳥 - Light Bird</title>
+    <style>
+        body { font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; background: #70c5ce; overflow: hidden; text-align: center; }
+        canvas { display: block; margin: 10px auto; border: 4px solid #fff; border-radius: 10px; box-shadow: 0 10px 20px rgba(0,0,0,0.2); background: #70c5ce; }
+        
+        .dashboard { padding: 15px; background: #2c3e50; color: white; display: flex; justify-content: center; gap: 20px; align-items: center; }
+        .btn-group { display: flex; gap: 10px; }
+        button { padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        button.ble { background: #27ae60; color: white; }
+        button.serial { background: #8e44ad; color: white; }
+        button:disabled { background: #7f8c8d; opacity: 0.6; }
+        
+        .stat-box { background: #34495e; padding: 5px 15px; border-radius: 5px; min-width: 80px; }
+        .label { font-size: 10px; color: #bdc3c7; display: block; }
+        .value { font-size: 20px; font-family: monospace; color: #f1c40f; }
+
+        #gameOverMask { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); color: white; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        #restartBtn { padding: 15px 40px; font-size: 20px; background: #e67e22; color: white; border: none; border-radius: 10px; margin-top: 20px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="gameOverMask">
+        <h1 style="font-size: 48px; margin: 0;">墜機了！</h1>
+        <p>最終得分: <span id="finalScore" class="value" style="font-size: 32px;">0</span></p>
+        <button id="restartBtn">再飛一次</button>
+    </div>
+
+    <div class="dashboard">
+        <div class="btn-group">
+            <button id="connectBle" class="ble">藍牙連線</button>
+            <button id="connectSerial" class="serial">USB 連線</button>
+        </div>
+        <div class="stat-box">
+            <span class="label">LIGHT LEVEL</span>
+            <span id="lightVal" class="value">0</span>
+        </div>
+        <div class="stat-box">
+            <span class="label">SCORE</span>
+            <span id="scoreVal" class="value">0</span>
+        </div>
+        <div id="status" style="font-size: 12px; color: #aaa;">等待連線...</div>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const lightDisplay = document.getElementById('lightVal');
+        const scoreDisplay = document.getElementById('scoreVal');
+        const statusText = document.getElementById('status');
+        const gameOverMask = document.getElementById('gameOverMask');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // 遊戲參數
+        let isGameRunning = false;
+        let birdX = 150;
+        let birdY = 250;
+        let targetY = 250;
+        let lightLevel = 0;
+        let score = 0;
+        let obstacles = [];
+        let clouds = [];
+        let gameFrame = 0;
+
+        function initGame() {
+            birdY = 250;
+            targetY = 250;
+            score = 0;
+            obstacles = [];
+            clouds = [];
+            gameFrame = 0;
+            isGameRunning = true;
+            gameOverMask.style.display = 'none';
+            
+            // 初始化幾朵雲
+            for(let i=0; i<5; i++) clouds.push({x: Math.random()*canvas.width, y: Math.random()*200, s: 0.5 + Math.random()});
+            
+            animate();
+        }
+
+        function animate() {
+            if (!isGameRunning) return;
+            update();
+            draw();
+            requestAnimationFrame(animate);
+        }
+
+        function update() {
+            gameFrame++;
+            
+            // 根據光線感測值計算目標高度 (0-255 映射到畫布高度 450-50)
+            // 光線越強 (255) 越靠近頂部 (50)
+            targetY = canvas.height - 50 - (lightLevel / 255) * (canvas.height - 100);
+            
+            // 讓小鳥平滑移動到目標高度
+            birdY += (targetY - birdY) * 0.1;
+
+            // 生成障礙物 (水管風格)
+            if (gameFrame % 100 === 0) {
+                let gapHeight = 160;
+                let minPipeHeight = 50;
+                let topPipeHeight = minPipeHeight + Math.random() * (canvas.height - gapHeight - 2 * minPipeHeight);
+                obstacles.push({
+                    x: canvas.width,
+                    top: topPipeHeight,
+                    bottom: canvas.height - topPipeHeight - gapHeight,
+                    passed: false
+                });
+            }
+
+            // 更新障礙物位置
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].x -= 5;
+
+                // 計分
+                if (!obstacles[i].passed && obstacles[i].x < birdX) {
+                    score++;
+                    obstacles[i].passed = true;
+                }
+
+                // 碰撞偵測
+                if (
+                    birdX + 20 > obstacles[i].x && birdX - 20 < obstacles[i].x + 50 &&
+                    (birdY - 15 < obstacles[i].top || birdY + 15 > canvas.height - obstacles[i].bottom)
+                ) {
+                    gameOver();
+                }
+
+                if (obstacles[i].x < -60) obstacles.splice(i, 1);
+            }
+
+            // 更新背景雲朵
+            clouds.forEach(c => {
+                c.x -= c.s;
+                if (c.x < -100) c.x = canvas.width + 100;
+            });
+
+            lightDisplay.textContent = Math.round(lightLevel);
+            scoreDisplay.textContent = score;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製背景雲
+            ctx.fillStyle = "rgba(255,255,255,0.5)";
+            clouds.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, 30, 0, Math.PI*2);
+                ctx.arc(c.x+25, c.y-10, 25, 0, Math.PI*2);
+                ctx.arc(c.x+25, c.y+10, 25, 0, Math.PI*2);
+                ctx.arc(c.x+50, c.y, 30, 0, Math.PI*2);
+                ctx.fill();
+            });
+
+            // 繪製障礙物
+            ctx.fillStyle = "#2ecc71";
+            ctx.strokeStyle = "#27ae60";
+            ctx.lineWidth = 4;
+            obstacles.forEach(o => {
+                // 上水管
+                ctx.fillRect(o.x, 0, 50, o.top);
+                ctx.strokeRect(o.x, 0, 50, o.top);
+                // 下水管
+                ctx.fillRect(o.x, canvas.height - o.bottom, 50, o.bottom);
+                ctx.strokeRect(o.x, canvas.height - o.bottom, 50, o.bottom);
+            });
+
+            // 繪製小鳥
+            drawBird(birdX, birdY);
+        }
+
+        function drawBird(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+            
+            // 翅膀拍動效果
+            let wingPos = Math.sin(gameFrame * 0.2) * 15;
+
+            // 身體
+            ctx.fillStyle = "#f1c40f";
+            ctx.beginPath();
+            ctx.arc(0, 0, 20, 0, Math.PI*2);
+            ctx.fill();
+            ctx.strokeStyle = "#d35400";
+            ctx.stroke();
+
+            // 眼睛
+            ctx.fillStyle = "white";
+            ctx.beginPath();
+            ctx.arc(8, -5, 6, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.beginPath();
+            ctx.arc(10, -5, 2.5, 0, Math.PI*2);
+            ctx.fill();
+
+            // 嘴巴
+            ctx.fillStyle = "#e67e22";
+            ctx.beginPath();
+            ctx.moveTo(15, 0);
+            ctx.lineTo(25, 5);
+            ctx.lineTo(15, 10);
+            ctx.fill();
+
+            // 翅膀
+            ctx.fillStyle = "#f39c12";
+            ctx.beginPath();
+            ctx.ellipse(-5, 0, 12, 8 + wingPos/2, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function gameOver() {
+            isGameRunning = false;
+            gameOverMask.style.display = 'flex';
+            document.getElementById('finalScore').textContent = score;
+        }
+
+        // --- 連線邏輯 ---
+        function handleIncomingData(text) {
+            const match = text.match(/L:(\d+)/);
+            if (match) {
+                lightLevel = parseInt(match[1]);
+            }
+        }
+
+        document.getElementById('connectBle').onclick = async () => {
+            try {
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'BBC micro:bit' }],
+                    optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
+                });
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+                const char = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
+                
+                statusText.textContent = "已連線 (藍牙)";
+                initGame();
+
+                await char.startNotifications();
+                char.addEventListener('characteristicvaluechanged', e => {
+                    handleIncomingData(new TextDecoder().decode(e.target.value));
+                });
+            } catch (e) { alert("藍牙連線失敗"); }
+        };
+
+        document.getElementById('connectSerial').onclick = async () => {
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+                statusText.textContent = "已連線 (USB)";
+                initGame();
+
+                const reader = port.readable.getReader();
+                let buffer = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += new TextDecoder().decode(value);
+                    let lines = buffer.split("\n");
+                    buffer = lines.pop();
+                    lines.forEach(handleIncomingData);
+                }
+            } catch (e) { alert("Serial 連線失敗"); }
+        };
+
+        restartBtn.onclick = initGame;
+    </script>
+</body>
+</html>

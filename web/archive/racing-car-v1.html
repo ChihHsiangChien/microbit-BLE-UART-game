@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 藍牙賽車</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; margin: 0; background: #222; color: white; overflow: hidden; }
+        #gameCanvas { background: #333; display: block; margin: 20px auto; border: 4px solid #555; }
+        .controls { padding: 10px; background: #444; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #e74c3c; color: white; border: none; border-radius: 5px; }
+        button:disabled { background: #7f8c8d; }
+        #info { font-size: 18px; margin: 10px; color: #f1c40f; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <button id="connectBtn">連接 micro:bit 控制器</button>
+        <span id="status">狀態: 等待連線</span>
+    </div>
+    
+    <div id="info">傾斜 micro:bit 控制賽車方向</div>
+    <canvas id="gameCanvas" width="400" height="500"></canvas>
+
+    <script>
+        const UART_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+        const UART_TX_CHARACTERISTIC_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const connectBtn = document.getElementById('connectBtn');
+        const statusText = document.getElementById('status');
+
+        // 賽車邏輯變數
+        let carX = canvas.width / 2;
+        let carY = canvas.height - 80;
+        let roadOffset = 0;
+        let currentRoll = 0;
+
+        // 1. 遊戲渲染引擎
+        function draw() {
+            // 背景（道路）
+            ctx.fillStyle = "#444";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製車道線（無限滾動效果）
+            ctx.strokeStyle = "#fff";
+            ctx.setLineDash([20, 20]);
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.lineDashOffset = -roadOffset;
+            ctx.stroke();
+            roadOffset = (roadOffset + 5) % 40;
+
+            // 根據 Roll 角度移動賽車 (限制範圍)
+            // 將 Roll (-45 ~ 45) 對應到車道偏移
+            let targetX = (canvas.width / 2) + (currentRoll * 3);
+            carX += (targetX - carX) * 0.1; // 平滑移動
+
+            // 繪製賽車
+            ctx.fillStyle = "#e74c3c";
+            ctx.fillRect(carX - 15, carY, 30, 50); // 車身
+            ctx.fillStyle = "#3498db";
+            ctx.fillRect(carX - 10, carY + 5, 20, 15); // 擋風玻璃
+            
+            requestAnimationFrame(draw);
+        }
+
+        // 2. 藍牙連線邏輯
+        connectBtn.addEventListener('click', async () => {
+            try {
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'BBC micro:bit' }],
+                    optionalServices: [UART_SERVICE_UUID]
+                });
+
+                statusText.textContent = "狀態: 連線中...";
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService(UART_SERVICE_UUID);
+                const characteristic = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+
+                await characteristic.startNotifications();
+                statusText.textContent = "狀態: 已連線！";
+                connectBtn.disabled = true;
+
+                const decoder = new TextDecoder('utf-8');
+                characteristic.addEventListener('characteristicvaluechanged', (event) => {
+                    const str = decoder.decode(event.target.value);
+                    
+                    // 解析格式 "P:12, R:-5"
+                    const rollMatch = str.match(/R:(-?\d+)/);
+                    if (rollMatch) {
+                        currentRoll = parseInt(rollMatch[1]);
+                    }
+                });
+
+                draw(); // 開始遊戲循環
+
+            } catch (error) {
+                console.error(error);
+                statusText.textContent = "狀態: 連線失敗";
+            }
+        });
+    </script>
+</body>
+</html>

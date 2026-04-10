@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 體感公路賽 - 超越對手</title>
+    <link rel="icon" href="data:,">
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; margin: 0; background: #1a1a1a; color: white; overflow: hidden; }
+        #gameCanvas { background: #333; display: block; margin: 10px auto; border: 6px solid #444; border-radius: 10px; box-shadow: 0 0 20px rgba(0,0,0,0.2); }
+        .dashboard { padding: 15px; background: #2c3e50; display: flex; justify-content: center; gap: 15px; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.3); position: relative; flex-wrap: wrap; }
+        .btn-group { display: flex; gap: 10px; }
+        button { padding: 10px 20px; font-size: 14px; cursor: pointer; background: #3498db; color: white; border: none; border-radius: 5px; font-weight: bold; transition: 0.2s; }
+        button:hover { background: #2980b9; transform: translateY(-2px); }
+        button.ble { background: #27ae60; }
+        button.serial { background: #8e44ad; }
+        button:disabled { background: #7f8c8d; cursor: not-allowed; transform: none; }
+        
+        .stat-box { background: #34495e; padding: 5px 15px; border-radius: 5px; min-width: 80px; transition: all 0.3s; }
+        .stat-box.danger { background: #e74c3c; transform: scale(1.1); }
+        .stat-box.heal { background: #2ecc71; transform: scale(1.1); }
+        .label { font-size: 11px; color: #bdc3c7; display: block; text-transform: uppercase; letter-spacing: 1px; }
+        .value { font-size: 20px; font-family: 'Courier New', Courier, monospace; font-weight: bold; color: #f1c40f; }
+        
+        #status { font-size: 13px; color: #ecf0f1; background: rgba(0,0,0,0.3); padding: 5px 10px; border-radius: 15px; }
+        #status.connected { display: none; }
+        
+        #gameOverMask { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); color: white; flex-direction: column; justify-content: center; align-items: center; z-index: 100; backdrop-filter: blur(5px); }
+        #gameOverMask h1 { font-size: 64px; margin: 0; color: #e74c3c; }
+        #restartBtn { padding: 15px 40px; font-size: 20px; background: #3498db; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+    <div id="gameOverMask">
+        <h1>MISSION FAILED</h1>
+        <p>最終得分: <span id="finalScore" class="value">0</span></p>
+        <button id="restartBtn">重新出擊</button>
+    </div>
+
+    <div class="dashboard">
+        <div class="btn-group">
+            <button id="connectBle" class="ble">藍牙連線</button>
+            <button id="connectSerial" class="serial">USB 連線</button>
+        </div>
+        <div id="hpBox" class="stat-box">
+            <span class="label">HP</span>
+            <span id="hpVal" class="value" style="color: #2ecc71;">100</span>
+        </div>
+        <div id="scoreBox" class="stat-box">
+            <span class="label">SCORE</span>
+            <span id="scoreVal" class="value">0</span>
+        </div>
+        <div class="stat-box">
+            <span class="label">SPEED</span>
+            <span id="speedVal" class="value">0</span>
+        </div>
+        <div id="status">等待連線控制器...</div>
+    </div>
+    
+    <canvas id="gameCanvas" width="500" height="750"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const hpDisplay = document.getElementById('hpVal');
+        const scoreDisplay = document.getElementById('scoreVal');
+        const speedDisplay = document.getElementById('speedVal');
+        const statusText = document.getElementById('status');
+        const gameOverMask = document.getElementById('gameOverMask');
+        
+        // 遊戲參數
+        const CAR_W = 38;
+        const CAR_H = 68;
+        let isGameRunning = false;
+        let animationId = null;
+        
+        let carX = canvas.width / 2;
+        let carY = canvas.height - 200; // 修正 Y 座標：確保在畫面上方但不過高
+        let hp = 100;
+        let speed = 0;
+        let score = 0;
+        let roadOffset = 0;
+        let invincibleFrame = 0;
+        let currentPitch = 0, currentRoll = 0;
+        
+        let enemies = []; 
+        let healItems = [];
+        let lastSpawnScore = 0;
+
+        // 1. 初始化與循環
+        function resetGame() {
+            // 停止舊的動畫循環
+            if (animationId) cancelAnimationFrame(animationId);
+            
+            carX = canvas.width / 2;
+            carY = canvas.height - 200; 
+            hp = 100;
+            speed = 0;
+            score = 0;
+            currentPitch = 0;
+            currentRoll = 0;
+            enemies = [];
+            healItems = [];
+            invincibleFrame = 0;
+            isGameRunning = true;
+            gameOverMask.style.display = 'none';
+            animate();
+        }
+
+        function animate() {
+            if (!isGameRunning) return;
+            update();
+            render();
+            animationId = requestAnimationFrame(animate);
+        }
+
+        // 2. 邏輯更新
+        function update() {
+            // 安全檢查：防止輸入值為 NaN
+            const p = isNaN(currentPitch) ? 0 : currentPitch;
+            const r = isNaN(currentRoll) ? 0 : currentRoll;
+
+            // 輸入控制
+            if (p < -15) speed += 0.2;
+            else if (p > 15) speed -= 0.3;
+            else speed *= 0.98;
+            speed = Math.max(0, Math.min(speed, 20));
+
+            let turn = (r / 45) * (speed * 0.4);
+            if (!isNaN(turn)) carX += turn;
+            
+            // 邊界限制
+            carX = Math.max(80, Math.min(carX, canvas.width - 80));
+
+            score += speed * 0.02;
+            roadOffset = (roadOffset + speed) % 80;
+            if (invincibleFrame > 0) invincibleFrame--;
+
+            // 生成物件
+            if (score - lastSpawnScore > 15) {
+                if (Math.random() < 0.6) {
+                    enemies.push({
+                        x: 80 + Math.random() * (canvas.width - 160),
+                        y: -100,
+                        speed: 5 + Math.random() * 5,
+                        color: `hsl(${Math.random() * 360}, 70%, 50%)`
+                    });
+                }
+                if (Math.random() < 0.2) {
+                    healItems.push({ x: 80 + Math.random() * (canvas.width - 160), y: -50 });
+                }
+                lastSpawnScore = score;
+            }
+
+            // 更新物件
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                enemies[i].y += (speed - enemies[i].speed);
+                if (enemies[i].y > canvas.height + 100 || enemies[i].y < -200) {
+                    enemies.splice(i, 1);
+                    continue;
+                }
+                if (invincibleFrame === 0 && isColliding(carX, carY, enemies[i].x, enemies[i].y)) {
+                    takeDamage(30);
+                    enemies.splice(i, 1);
+                }
+            }
+
+            for (let i = healItems.length - 1; i >= 0; i--) {
+                healItems[i].y += speed;
+                if (healItems[i].y > canvas.height + 50) {
+                    healItems.splice(i, 1);
+                    continue;
+                }
+                if (isColliding(carX, carY, healItems[i].x, healItems[i].y, 30)) {
+                    hp = Math.min(100, hp + 20);
+                    healItems.splice(i, 1);
+                }
+            }
+
+            hpDisplay.textContent = Math.ceil(hp);
+            scoreDisplay.textContent = Math.floor(score);
+            speedDisplay.textContent = Math.round(speed * 10);
+        }
+
+        function isColliding(x1, y1, x2, y2) {
+            return Math.abs(x1 - x2) < CAR_W * 0.8 && Math.abs(y1 - y2) < CAR_H * 0.8;
+        }
+
+        function takeDamage(val) {
+            hp -= val;
+            invincibleFrame = 60;
+            if (hp <= 0) {
+                isGameRunning = false;
+                gameOverMask.style.display = 'flex';
+                document.getElementById('finalScore').textContent = Math.floor(score);
+            }
+        }
+
+        // 3. 繪製
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#27ae60"; ctx.fillRect(0,0,canvas.width, canvas.height);
+            ctx.fillStyle = "#2c3e50"; ctx.fillRect(60, 0, canvas.width - 120, canvas.height);
+            ctx.fillStyle = "#bdc3c7";
+            ctx.fillRect(60, 0, 10, canvas.height); ctx.fillRect(canvas.width - 70, 0, 10, canvas.height);
+
+            ctx.strokeStyle = "white"; ctx.setLineDash([40, 40]); ctx.lineWidth = 4;
+            ctx.lineDashOffset = -roadOffset;
+            ctx.beginPath(); ctx.moveTo(canvas.width/2, 0); ctx.lineTo(canvas.width/2, canvas.height); ctx.stroke();
+
+            ctx.setLineDash([]);
+            for (let en of enemies) drawCar(en.x, en.y, en.color);
+            for (let hi of healItems) {
+                ctx.fillStyle = "#2ecc71"; ctx.beginPath(); ctx.arc(hi.x, hi.y, 15, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = "white"; ctx.fillRect(hi.x-2, hi.y-8, 4, 16); ctx.fillRect(hi.x-8, hi.y-2, 16, 4);
+            }
+
+            if (invincibleFrame % 10 < 5) drawCar(carX, carY, "#e74c3c", true);
+        }
+
+        function drawCar(x, y, color, isPlayer = false) {
+            // 如果座標是 NaN，不進行繪製
+            if (isNaN(x) || isNaN(y)) return;
+            
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.fillStyle = color; ctx.fillRect(-CAR_W/2, -CAR_H/2, CAR_W, CAR_H);
+            ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fillRect(-12, -10, 24, 25);
+            ctx.fillStyle = isPlayer ? "#f1c40f" : "#e67e22";
+            ctx.fillRect(-CAR_W/2+5, -CAR_H/2-2, 8, 4); ctx.fillRect(CAR_W/2-13, -CAR_H/2-2, 8, 4);
+            ctx.fillStyle = "#c0392b";
+            ctx.fillRect(-CAR_W/2+5, CAR_H/2-2, 8, 4); ctx.fillRect(CAR_W/2-13, CAR_H/2-2, 8, 4);
+            ctx.restore();
+        }
+
+        // 4. 連線處理
+        const decoder = new TextDecoder();
+        let serialBuffer = "";
+
+        function processLine(line) {
+            const pMatch = line.match(/P:(-?\d+)/);
+            const rMatch = line.match(/R:(-?\d+)/);
+            if (pMatch) currentPitch = parseInt(pMatch[1]);
+            if (rMatch) currentRoll = parseInt(rMatch[1]);
+            
+            // 備援：解析 x,y,z 格式
+            if (!pMatch && line.includes(",")) {
+                let parts = line.split(",");
+                if (parts.length >= 2) {
+                    let rx = parseInt(parts[0]);
+                    let ry = parseInt(parts[1]);
+                    if (!isNaN(rx) && !isNaN(ry)) {
+                        currentRoll = rx / 10;
+                        currentPitch = ry / 10;
+                    }
+                }
+            }
+        }
+
+        // 藍牙
+        document.getElementById('connectBle').onclick = async () => {
+            try {
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: 'BBC micro:bit' }],
+                    optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
+                });
+                const server = await device.gatt.connect();
+                const service = await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+                const char = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
+                
+                statusText.textContent = "控制器已連線";
+                statusText.classList.add('connected');
+                resetGame();
+
+                await char.startNotifications();
+                char.addEventListener('characteristicvaluechanged', e => {
+                    let text = decoder.decode(e.target.value);
+                    serialBuffer += text;
+                    let lines = serialBuffer.split("\n");
+                    serialBuffer = lines.pop();
+                    lines.forEach(processLine);
+                });
+                document.querySelectorAll('.btn-group button').forEach(b => b.disabled = true);
+            } catch (e) { console.error(e); }
+        };
+
+        // Serial
+        document.getElementById('connectSerial').onclick = async () => {
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+                statusText.textContent = "控制器已連線";
+                statusText.classList.add('connected');
+                resetGame();
+
+                const reader = port.readable.getReader();
+                document.querySelectorAll('.btn-group button').forEach(b => b.disabled = true);
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    serialBuffer += decoder.decode(value);
+                    let lines = serialBuffer.split("\n");
+                    serialBuffer = lines.pop();
+                    lines.forEach(processLine);
+                }
+            } catch (e) { console.error(e); }
+        };
+
+        document.getElementById('restartBtn').onclick = resetGame;
+    </script>
+</body>
+</html>

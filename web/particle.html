@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>micro:bit 三軸即時粒子</title>
+    <link rel="icon" href="data:,">
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: sans-serif; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; z-index: 10;
+            color: white; background: rgba(0, 0, 0, 0.7); padding: 15px; border-radius: 10px;
+        }
+        button { padding: 10px 20px; cursor: pointer; background: #28a745; color: white; border: none; border-radius: 5px; }
+        .val-display { font-family: monospace; color: #00ff00; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <h3>三軸加速度連動</h3>
+    <button id="connectBtn">連線 micro:bit</button>
+    <div class="val-display" id="dataInfo">X: 0, Y: 0, Z: 0</div>
+    <p style="font-size: 12px; opacity: 0.6;">傾斜 micro:bit 控制粒子流向</p>
+</div>
+
+<script type="importmap">
+    {
+        "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    // --- Three.js 背景設定 ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // --- 粒子系統：模擬星雲/流體 ---
+    const particleCount = 15000;
+    const geometry = new THREE.BufferGeometry();
+    const pos = new Float32Array(particleCount * 3);
+    const colors = new Float32Array(particleCount * 3);
+
+    for (let i = 0; i < particleCount; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * 20;
+        pos[i * 3 + 1] = (Math.random() - 0.5) * 20;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 20;
+        
+        colors[i * 3] = 0.5 + Math.random() * 0.5; // R
+        colors[i * 3 + 1] = 0.8 + Math.random() * 0.2; // G
+        colors[i * 3 + 2] = 1.0; // B
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.PointsMaterial({
+        size: 0.03,
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false
+    });
+
+    const points = new THREE.Points(geometry, material);
+    scene.add(points);
+    camera.position.z = 12;
+
+    // --- 運算變數 ---
+    let accel = { x: 0, y: 0, z: 0 };
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const posAttr = geometry.attributes.position.array;
+
+        // 根據加速度更新粒子位置 (模擬重力與阻力)
+        for (let i = 0; i < particleCount; i++) {
+            // X 軸 (水平傾斜), Y 軸 (垂直傾斜)
+            // 將 micro:bit 的 -1024~1024 轉換為微小位移
+            posAttr[i * 3]     += (accel.x / 1024) * 0.2; 
+            posAttr[i * 3 + 1] -= (accel.y / 1024) * 0.2; // Y 軸通常方向相反
+
+            // 邊界檢查：讓粒子從另一邊回來 (環繞效果)
+            if (Math.abs(posAttr[i * 3])) {
+                if (posAttr[i * 3] > 15) posAttr[i * 3] = -15;
+                if (posAttr[i * 3] < -15) posAttr[i * 3] = 15;
+            }
+            if (Math.abs(posAttr[i * 3 + 1])) {
+                if (posAttr[i * 3 + 1] > 10) posAttr[i * 3 + 1] = -10;
+                if (posAttr[i * 3 + 1] < -10) posAttr[i * 3 + 1] = 10;
+            }
+        }
+
+        geometry.attributes.position.needsUpdate = true;
+        // 讓相機也隨 Z 軸輕微晃動
+        camera.rotation.y = (accel.x / 1024) * 0.1;
+        camera.rotation.x = (accel.y / 1024) * 0.1;
+
+        renderer.render(scene, camera);
+    }
+    animate();
+
+    // --- 低延遲序列通訊 ---
+    const connectBtn = document.getElementById('connectBtn');
+    const dataInfo = document.getElementById('dataInfo');
+    let buffer = "";
+
+    connectBtn.addEventListener('click', async () => {
+        try {
+            const port = await navigator.serial.requestPort();
+            await port.open({ baudRate: 115200, bufferSize: 255 });
+            connectBtn.style.display = "none";
+
+            const reader = port.readable.getReader();
+            const decoder = new TextDecoder();
+
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value);
+                const lines = buffer.split("\n");
+                buffer = lines.pop(); // 留下不完整的
+
+                for (let line of lines) {
+                    const parts = line.trim().split(",");
+                    if (parts.length === 3) {
+                        accel.x = parseFloat(parts[0]);
+                        accel.y = parseFloat(parts[1]);
+                        accel.z = parseFloat(parts[2]);
+                        dataInfo.innerText = `X: ${accel.x}, Y: ${accel.y}, Z: ${accel.z}`;
+                    }
+                }
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    });
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
+</html>
